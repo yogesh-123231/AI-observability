@@ -1,0 +1,26 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: slave1
+    static_configs:
+      - targets: ["slave1:8000"]
+        labels:
+          service: slave1
+
+  - job_name: slave2
+    static_configs:
+      - targets: ["slave2:8001"]
+        labels:
+          service: slave2
+
+  - job_name: agent
+    static_configs:
+      - targets: ["agent:8002"]
+        labels:
+          service: agent
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

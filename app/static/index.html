@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Log Analysis — Live</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --line: #262c35; --text: #e6e9ee; --muted: #8b95a3;
+    --accent: #5aa9ff; --low: #3fb68b; --medium: #f0b429; --high: #ef5a5a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 18px 24px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  .status { font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--high); }
+  .dot.on { background: var(--low); }
+  main { display: grid; grid-template-columns: 320px 1fr; gap: 20px; padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 16px; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .panel h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  aside .panel + .panel { margin-top: 16px; }
+  button { background: #222831; color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; cursor: pointer; font: inherit; width: 100%; text-align: left; margin-bottom: 6px; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #0b1220; border: none; text-align: center; font-weight: 600; }
+  textarea { width: 100%; min-height: 110px; background: #0f1216; color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 8px; font: 12px ui-monospace, Menlo, Consolas, monospace; resize: vertical; }
+  .links a { color: var(--accent); display: block; margin: 4px 0; text-decoration: none; }
+  .feed { display: flex; flex-direction: column; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 10px; padding: 16px 18px; }
+  .card.low { border-left-color: var(--low); } .card.medium { border-left-color: var(--medium); } .card.high { border-left-color: var(--high); }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .badge { padding: 2px 8px; border-radius: 99px; font-weight: 600; font-size: 11px; color: #0b1220; background: var(--muted); }
+  .badge.low { background: var(--low); } .badge.medium { background: var(--medium); } .badge.high { background: var(--high); }
+  .svc { color: var(--text); font-weight: 600; }
+  .cause { font-size: 15px; margin: 4px 0 10px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin: 10px 0; }
+  .metric { background: #0f1216; border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
+  .metric b { display: block; font-size: 15px; } .metric span { font-size: 11px; color: var(--muted); }
+  ul { margin: 6px 0 0; padding-left: 18px; }
+  details { margin-top: 10px; } summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  pre { white-space: pre-wrap; word-break: break-word; font: 12px ui-monospace, Menlo, Consolas, monospace; background: #0f1216; border: 1px solid var(--line); border-radius: 7px; padding: 10px; overflow-x: auto; }
+  .empty { color: var(--muted); text-align: center; padding: 48px 12px; border: 1px dashed var(--line); border-radius: 10px; }
+  .toast { font-size: 12px; color: var(--muted); min-height: 18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI-Powered Observability · Live Root Cause Analysis</h1>
+  <div class="status"><span id="dot" class="dot"></span><span id="conn">connecting…</span><span id="llm"></span></div>
+</header>
+<main>
+  <aside>
+    <div class="panel">
+      <h2>Trigger an incident</h2>
+      <button data-url=":8000/error">slave1 · /error (50% fail)</button>
+      <button data-url=":8000/crash">slave1 · /crash (code bug)</button>
+      <button data-url=":8000/slow">slave1 · /slow (latency)</button>
+      <button data-url=":8001/slow_query">slave2 · /slow_query (slow DB)</button>
+      <button data-url=":8001/crash">slave2 · /crash (code bug)</button>
+      <div class="toast" id="toast"></div>
+    </div>
+    <div class="panel">
+      <h2>Analyse pasted logs</h2>
+      <textarea id="manual" placeholder="2025-03-31 12:00:02 - ERROR - Database query took too long (1.8s)"></textarea>
+      <button class="primary" id="analyse">Analyse now</button>
+    </div>
+    <div class="panel links">
+      <h2>Links</h2>
+      <a id="l-grafana" target="_blank">Grafana dashboard (:3000)</a>
+      <a id="l-prom" target="_blank">Prometheus (:9090)</a>
+      <a id="l-api" target="_blank">Agent API docs (/docs)</a>
+    </div>
+  </aside>
+  <section class="feed" id="feed">
+    <div class="empty" id="empty">Waiting for the first ERROR / WARNING… use the buttons on the left to trigger one.</div>
+  </section>
+</main>
+<script>
+  const host = location.hostname || "localhost";
+  document.getElementById("l-grafana").href = `http://${host}:3000`;
+  document.getElementById("l-prom").href = `http://${host}:9090`;
+  document.getElementById("l-api").href = `/docs`;
+  const feed = document.getElementById("feed");
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const fmt = v => (v === null || v === undefined || v === "") ? "–" : (typeof v === "number" ? (Math.round(v * 100) / 100) : esc(v));
+
+  function render(r) {
+    document.getElementById("empty")?.remove();
+    const a = r.analysis || {};
+    const sev = String(r.severity || "unknown").toLowerCase();
+    const m = a["Metrics Analysis"] || {};
+    const list = x => (Array.isArray(x) ? x : [x]).filter(Boolean).map(i => `<li>${esc(typeof i === "object" ? JSON.stringify(i) : i)}</li>`).join("");
+    const el = document.createElement("article");
+    el.className = `card ${sev}`;
+    el.innerHTML = `
+      <div class="meta"><span class="badge ${sev}">${esc(r.severity)}</span><span class="svc">${esc(r.service)}</span>
+        <span>${new Date(r.timestamp).toLocaleString()}</span><span>· ${esc(r.source)}</span><span>· ${esc(r.anomalies_in_batch)} log lines</span></div>
+      <div class="cause">${esc(r.root_cause)}</div>
+      <div class="grid">${Object.entries(m).map(([k, v]) => `<div class="metric"><b>${fmt(v)}</b><span>${esc(k)}</span></div>`).join("")}</div>
+      <strong>Recommended solution</strong><ul>${list(a["Recommended Solution"])}</ul>
+      <details><summary>Full JSON report</summary><pre>${esc(JSON.stringify(a, null, 2))}</pre></details>`;
+    feed.prepend(el);
+    while (feed.children.length > 30) feed.lastChild.remove();
+  }
+
+  function connect() {
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+    ws.onopen = () => { document.getElementById("dot").classList.add("on"); document.getElementById("conn").textContent = "live"; };
+    ws.onclose = () => { document.getElementById("dot").classList.remove("on"); document.getElementById("conn").textContent = "reconnecting…"; setTimeout(connect, 3000); };
+    ws.onmessage = e => {
+      const msg = JSON.parse(e.data);
+      if (msg.type === "history") msg.items.forEach(render);
+      else if (msg.type === "analysis") render(msg);
+    };
+  }
+  connect();
+
+  fetch("/health").then(r => r.json()).then(h => {
+    document.getElementById("llm").textContent = h.llm_enabled ? `· LLM: ${h.model}` : "· LLM off (rule-based mode — add GROQ_API_KEY)";
+  }).catch(() => {});
+
+  const toast = t => { document.getElementById("toast").textContent = t; };
+  document.querySelectorAll("button[data-url]").forEach(b => b.onclick = async () => {
+    const url = `http://${host}${b.dataset.url}`;
+    toast(`calling ${b.dataset.url} …`);
+    try { const r = await fetch(url); toast(`${b.dataset.url} → HTTP ${r.status}. Analysis appears within the cooldown window.`); }
+    catch (e) { toast(`could not reach ${url}`); }
+  });
+
+  document.getElementById("analyse").onclick = async () => {
+    const logs = document.getElementById("manual").value.trim();
+    if (!logs) return;
+    toast("analysing…");
+    try {
+      const r = await fetch("/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ service: "manual", logs }) });
+      toast(r.ok ? "done" : `error ${r.status}`);
+    } catch (e) { toast("request failed"); }
+  };
+</script>
+</body>
+</html>

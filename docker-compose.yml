@@ -1,0 +1,155 @@
+name: ai-observability
+
+# Shared settings for the Python services (slave1, slave2, agent, traffic)
+x-python-app: &python-app
+  build: ./app
+  restart: unless-stopped
+  volumes:
+    - ./logs:/logs
+  environment: &python-env
+    LOG_DIR: /logs
+    DATABASE_URL: ${DATABASE_URL:-postgresql://observability:observability@postgres:5432/observability}
+    REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+    ANALYSIS_COOLDOWN_SECONDS: ${ANALYSIS_COOLDOWN_SECONDS:-120}
+    MAX_LLM_CALLS_PER_HOUR: ${MAX_LLM_CALLS_PER_HOUR:-20}
+    TRIGGER_LEVELS: ${TRIGGER_LEVELS:-ERROR,WARNING}
+    SLOW_THRESHOLD_SECONDS: ${SLOW_THRESHOLD_SECONDS:-2.0}
+    DB_SLOW_THRESHOLD_SECONDS: ${DB_SLOW_THRESHOLD_SECONDS:-1.5}
+    CPU_WARNING_PERCENT: ${CPU_WARNING_PERCENT:-85}
+
+services:
+  # ---------------- data stores ----------------
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: observability
+      POSTGRES_PASSWORD: observability
+      POSTGRES_DB: observability
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U observability -d observability"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # ---------------- monitored services ----------------
+  slave1:
+    <<: *python-app
+    command: ["uvicorn", "slave1:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  slave2:
+    <<: *python-app
+    command: ["uvicorn", "slave2:app", "--host", "0.0.0.0", "--port", "8001"]
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ---------------- AI agent (LLM server) ----------------
+  agent:
+    <<: *python-app
+    command: ["uvicorn", "agent:app", "--host", "0.0.0.0", "--port", "8002"]
+    ports:
+      - "8002:8002"
+    depends_on:
+      - slave1
+      - slave2
+
+  # ---------------- demo traffic ----------------
+  traffic:
+    <<: *python-app
+    command: ["python", "traffic.py"]
+    environment:
+      <<: *python-env
+      TRAFFIC_TARGETS: http://slave1:8000,http://slave2:8001
+      TRAFFIC_ENABLED: ${TRAFFIC_ENABLED:-true}
+      TRAFFIC_INTERVAL: ${TRAFFIC_INTERVAL:-1.0}
+    depends_on:
+      - slave1
+      - slave2
+
+  # ---------------- observability stack ----------------
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "9090:9090"
+
+  loki:
+    image: grafana/loki:3.2.1
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki-config.yaml"]
+    volumes:
+      - ./monitoring/loki/loki-config.yaml:/etc/loki/loki-config.yaml:ro
+      - lokidata:/loki
+    ports:
+      - "3100:3100"
+
+  promtail:
+    image: grafana/promtail:3.2.1
+    restart: unless-stopped
+    command: ["-config.file=/etc/promtail/promtail.yml"]
+    volumes:
+      - ./monitoring/promtail/promtail.yml:/etc/promtail/promtail.yml:ro
+      - ./logs:/logs:ro
+    depends_on:
+      - loki
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/observability.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+      - loki
+
+volumes:
+  pgdata:
+  promdata:
+  lokidata:
+  grafanadata:
