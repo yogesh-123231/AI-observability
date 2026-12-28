@@ -663,7 +663,7 @@ the configs in `monitoring/` work if you replace the container hostnames with `l
 
 ## 🙏 Credits
 
-- Based on the original project concept by [KeerthiKeswaran](https://github.com/KeerthiKeswaran/AI-Powered-Observability-and-Log-Analysis-System), rebuilt into a complete, runnable system.
+
 - Built with [Prometheus](https://prometheus.io), [Grafana](https://grafana.com), [Loki](https://grafana.com/oss/loki/), [LangChain](https://www.langchain.com) and [Groq](https://groq.com).
 
 <div align="center">
